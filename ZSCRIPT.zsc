@@ -1,35 +1,84 @@
-version "4.0"
+version "5.0"
 
 class KeeperHandler : EventHandler
 {
 	override void PlayerDied(PlayerEvent e)
 	{
-		let plr = HDPlayerPawn(players[e.PlayerNumber].mo);
-		if (plr)
-		{
-			let restorer = StatRestorer(plr.GiveInventoryType('StatRestorer'));
-			if (restorer)
+		if(keeper_fixed_limit)
+		{	
+			// keeper code version that uses hard fixed limits
+			let plr = HDPlayerPawn(players[e.PlayerNumber].mo);
+			if (plr)
 			{
-				//restorer.OpenWounds = int(plr.woundcount * clamp(keeper_percent_bleeding, 0, 1.0));			 - no longer needed, combined into oldwoundcount
-				//restorer.UnstableWounds = int(plr.unstablewoundcount * clamp(keeper_percent_wounds, 0, 1.0));  - no longer needed, combined into burncount
-				restorer.TreatedWounds = int(plr.oldwoundcount * clamp(keeper_percent_wounds, 0, 1.0));
-
-				restorer.Burns = int(plr.burncount * clamp(keeper_percent_burns, 0, 1.0));
-				restorer.Aggro = int(plr.aggravateddamage * clamp(keeper_percent_aggro, 0, 1.0));
-				restorer.Bloodloss = int(plr.bloodloss * clamp(keeper_percent_blood, 0, 1.0));
-
-				Name diseaseClsName = 'DiseaseBase';
-				if (keeper_percent_diseases > 0 && (class<Inventory>)(diseaseClsName))
-				{
-					for (Inventory next = plr.Inv; next != null; next = next.Inv)
+				let restorer = StatRestorer(plr.GiveInventoryType('StatRestorer'));
+				if (restorer)
+				{	
+					// old wounds
+					if(plr.oldwoundcount > keeper_fixed_wounds)
 					{
-						if (next is diseaseClsName)
+					restorer.Wounds = keeper_fixed_wounds;
+					}
+					else
+					restorer.Wounds = plr.oldwoundcount;
+					
+					//biased balance change but i dislike blues vanishing on death
+					if(!keeper_restore_blues) restorer.Blues = int(plr.CountInv('HealingMagic'));
+					else restorer.Blues = keeper_fixed_blues;
+					
+					//burns
+					if(plr.burncount > keeper_fixed_burns)
+					{
+						restorer.Burns = keeper_fixed_burns;
+					}
+					else
+					restorer.Burns = plr.burncount;
+					
+					// blood
+					if(plr.bloodloss > keeper_fixed_blood)
+					{
+						restorer.Bloodloss = keeper_fixed_blood;
+					}
+					else
+					restorer.Bloodloss = plr.bloodloss;
+					
+					// aggro
+					if(plr.aggravateddamage > keeper_fixed_aggro)
+					{
+						restorer.Aggro = keeper_fixed_aggro;
+					}
+					else
+					restorer.Aggro = plr.aggravateddamage;
+					// i don't even know what diseases are from so they are cut for the moment.
+				}
+			}
+		}
+		else	//og keeper logic by ace below
+		{
+			let plr = HDPlayerPawn(players[e.PlayerNumber].mo);
+			if (plr)
+			{
+				let restorer = StatRestorer(plr.GiveInventoryType('StatRestorer'));
+				if (restorer)
+				{
+					restorer.Wounds = int(plr.oldwoundcount * clamp(keeper_percent_tissuedamage, 0, 1.0));
+					restorer.Blues = int(plr.CountInv('HealingMagic') * clamp(keeper_percent_blues, 0, 1.0));
+					restorer.Burns = int(plr.burncount * clamp(keeper_percent_burns, 0, 1.0));
+					restorer.Aggro = int(plr.aggravateddamage * clamp(keeper_percent_aggro, 0, 1.0));
+					restorer.Bloodloss = int(plr.bloodloss * clamp(keeper_percent_blood, 0, 1.0));
+
+					Name diseaseClsName = 'DiseaseBase';
+					if (keeper_percent_diseases > 0 && (class<Inventory>)(diseaseClsName))
+					{
+						for (Inventory next = plr.Inv; next != null; next = next.Inv)
 						{
-							int amt = int(next.Amount * clamp(keeper_percent_diseases, 0, 1.0));
-							if (amt > 0)
+							if (next is diseaseClsName)
 							{
-								restorer.DiseaseClasses.Push(next.GetClass());
-								restorer.DiseaseAmounts.Push(amt);
+								int amt = int(next.Amount * clamp(keeper_percent_diseases, 0, 1.0));
+								if (amt > 0)
+								{
+									restorer.DiseaseClasses.Push(next.GetClass());
+									restorer.DiseaseAmounts.Push(amt);
+								}
 							}
 						}
 					}
@@ -47,17 +96,18 @@ class StatRestorer : Inventory
 		let plr = HDPlayerPawn(owner);
 		if (plr && plr.Health > 0 && ++AliveTicker > 2)
 		{
-			//plr.woundcount = OpenWounds; - same as above
-			//plr.unstablewoundcount = UnstableWounds; - same as above
-			plr.oldwoundcount = TreatedWounds;
-			if (TreatedWounds > 0)
-			{
-				plr.A_GiveInventory('SecondFlesh', int(TreatedWounds * 0.75));
-			}
-
+			plr.oldwoundcount = Wounds;
+			plr.A_GiveInventory('HealingMagic', Blues);
 			plr.aggravateddamage = Aggro;
 			plr.burncount = Burns;
-			plr.bloodloss = min(HDCONST_MAXBLOODLOSS, plr.bloodloss + Bloodloss); // [Ace] Add to PoF's bloodloss.
+			if(keeper_fixed_limit)
+			{
+				plr.bloodloss = Bloodloss;
+			}
+			else
+			{
+				plr.bloodloss = min(HDCONST_MAXBLOODLOSS, plr.bloodloss + Bloodloss);
+			}// [Ace] Add to PoF's bloodloss.
 
 			for (int i = 0; i < DiseaseClasses.Size(); ++i)
 			{
@@ -72,9 +122,8 @@ class StatRestorer : Inventory
 	}
 
 	int AliveTicker;
-
-	//int OpenWounds, UnstableWounds, TreatedWounds;
-	int TreatedWounds;
+	int Blues;
+	int Wounds;
 	int Aggro;
 	int Burns;
 	int Bloodloss;
